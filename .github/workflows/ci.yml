@@ -1,0 +1,76 @@
+name: PostgreSQL regression tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pg-tm-aux-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: PostgreSQL ${{ matrix.pg_version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pg_version: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+
+    steps:
+      - name: Check out pg_tm_aux
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check out PostgreSQL
+        uses: actions/checkout@v7
+        with:
+          repository: postgres/postgres
+          ref: REL_${{ matrix.pg_version }}_STABLE
+          path: postgresql
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y build-essential bison flex
+
+      - name: Configure PostgreSQL
+        working-directory: postgresql
+        run: ./configure --without-readline --without-zlib --without-icu --prefix="$GITHUB_WORKSPACE/postgresql/install"
+
+      - name: Build and install PostgreSQL
+        working-directory: postgresql
+        run: |
+          make -j2
+          make install
+          echo "$GITHUB_WORKSPACE/postgresql/install/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/postgresql/install/lib" >> "$GITHUB_ENV"
+
+      - name: Add extension to PostgreSQL source tree
+        run: |
+          mkdir -p postgresql/contrib/pg_tm_aux
+          git archive HEAD | tar -x -C postgresql/contrib/pg_tm_aux
+
+      - name: Build extension
+        run: make -C postgresql/contrib/pg_tm_aux -j2
+
+      - name: Run regression tests
+        run: |
+          set +e
+          make -C postgresql/contrib/pg_tm_aux check
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            for file in postgresql/contrib/pg_tm_aux/regression.diffs postgresql/contrib/pg_tm_aux/regression.out; do
+              if [ -f "$file" ]; then
+                echo "===== $file ====="
+                cat "$file"
+              fi
+            done
+          fi
+          exit "$status"
