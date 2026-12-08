@@ -1,7 +1,6 @@
 name: PostgreSQL regression tests
 
 on:
-  push:
   pull_request:
 
 permissions:
